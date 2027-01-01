@@ -169,6 +169,12 @@ impl Node {
 
         println!("Failed to find server, thus, starting a new one");
 
+        // 0 Wait until this host actually has an address to serve and advertise
+        //   on. Both the TCP server task and the UDP advertiser need one, and
+        //   neither can report a failure to the caller once spawned — see
+        //   `wait_for_suitable_ipv4`.
+        server::wait_for_suitable_ipv4().await;
+
         // 1 Start TCP server task
         let (
             outgoing_queue,

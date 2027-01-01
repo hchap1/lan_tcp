@@ -34,6 +34,30 @@ enum Relay {
     External(Vec<Ipv4Addr>, SocketAddr, Bytes)
 }
 
+/// Block until this host has a non-loopback IPv4 address of its own.
+///
+/// A machine that starts a server as part of its boot sequence routinely gets
+/// there before its wifi has associated, at which point there is no address to
+/// find. Treating that as a failure was fatal in a particularly deceptive way:
+/// `construct_server` binds the listening socket and returns `Ok` before
+/// `server_task` looks for the address, so the caller is told the server is
+/// running while the task returns immediately, drops the listener and closes
+/// the socket. The process then runs indefinitely, advertising nothing and
+/// accepting nothing, with no error anywhere to say so.
+///
+/// Nothing can reach this host before it has an address in any case, so waiting
+/// costs nothing and lets a server started at boot come up by itself.
+pub async fn wait_for_suitable_ipv4() -> Ipv4Addr {
+    loop {
+        match udp_discovery::server::Server::find_suitable_ipv4().await {
+            Ok(ip) => return ip,
+            Err(_) => tokio::time::sleep(
+                std::time::Duration::from_secs(1)
+            ).await
+        }
+    }
+}
+
 /// Starts a server process managing TCP clients efficiently
 /// Exposes MPSC channels for bytes in, bytes out
 pub async fn construct_server(port: u16, max_connections: usize) -> Res<(
@@ -223,8 +247,8 @@ pub async fn server_task(
     semaphore: Arc<Semaphore>
 ) -> Res<()> {
 
-    let my_ip = udp_discovery::server::Server::find_suitable_ipv4()
-        .await.map_err(|_| Error::FailedToEstablishTCPServer)?;
+    // `spawn_server` already waited for this, so it resolves immediately.
+    let my_ip = wait_for_suitable_ipv4().await;
 
     // Create a broadcast system so that tasks can contact one another
     let (broadcaster, mut broadcast_receiver) = channel(CHANNEL_SIZE);
